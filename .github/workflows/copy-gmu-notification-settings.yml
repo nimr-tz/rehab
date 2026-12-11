@@ -1,0 +1,51 @@
+name: Copy Gmail settings to GMU (temporary)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/copy-gmu-notification-settings.yml
+
+permissions:
+  contents: read
+
+jobs:
+  seal-settings:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install sealed-box library
+        run: python -m pip install --disable-pip-version-check PyNaCl==1.6.1
+      - name: Encrypt Gmail settings for GMU
+        env:
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          from pathlib import Path
+          from nacl.public import PublicKey, SealedBox
+
+          key = PublicKey(base64.b64decode('g6utuBYoohXbf6t77SNr0r6xwerwIgV/VwcJASnMYWI='))
+          box = SealedBox(key)
+          settings = {}
+          for name in ('SMTP_SERVER', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD'):
+              value = os.environ[name]
+              if not value:
+                  raise RuntimeError(f'Missing source secret: {name}')
+              if name == 'SMTP_SERVER' and value != 'smtp.gmail.com':
+                  raise RuntimeError('Source must use Gmail SMTP')
+              settings[name] = {
+                  'key_id': '3380204578043523366',
+                  'encrypted_value': base64.b64encode(box.encrypt(value.encode())).decode(),
+              }
+          Path('gmu-gmail-sealed.json').write_text(json.dumps(settings))
+          print('Four Gmail settings encrypted for the GMU repository public key.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gmu-gmail-sealed
+          path: gmu-gmail-sealed.json
+          retention-days: 1
